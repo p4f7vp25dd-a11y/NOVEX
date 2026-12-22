@@ -26,7 +26,6 @@ h1 strong{font-weight:600;color:var(--gold)}
 .stat{background:var(--panel);padding:22px 24px}
 .stat .label{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin-bottom:10px;font-family:var(--mono)}
 .stat .value{font-size:26px;font-weight:500;font-family:var(--mono);letter-spacing:-.5px}
-.stat .value.green{color:var(--green)}
 .stat .sub{font-size:11px;color:var(--muted);margin-top:6px;font-family:var(--mono)}
 .section-head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:20px}
 .section-head h2{font-size:18px;font-weight:500}
@@ -146,9 +145,7 @@ footer{text-align:center;padding:32px;color:var(--muted);font-size:11px;font-fam
 <button onclick="setPeriod('1M',this)">1М</button>
 <button onclick="setPeriod('1y',this)">1Г</button>
 </div>
-<div class="chartwrap">
-<canvas id="chart"></canvas>
-</div>
+<div class="chartwrap"><canvas id="chart"></canvas></div>
 <div class="sub mono" id="chartinfo" style="margin-top:12px;color:var(--muted);font-size:11px">Исторические данные Binance</div>
 </section>
 <div class="leaders">
@@ -181,30 +178,28 @@ footer{text-align:center;padding:32px;color:var(--muted);font-size:11px;font-fam
 <div class="modal">
 <div class="modal-head"><div><h3 id="mTitle">—</h3><div class="mono" style="font-size:11px;color:var(--muted);letter-spacing:1px" id="mSub">—</div></div><button class="close" onclick="closeModal()">✕</button></div>
 <div class="statgrid" id="mStats"></div>
-<div class="chartwrap">
-<canvas id="modalChart" style="width:100%;height:220px;display:block;margin-top:8px"></canvas>
-</div>
+<div class="chartwrap"><canvas id="modalChart" style="width:100%;height:220px;display:block;margin-top:8px"></canvas></div>
 <div class="mono" style="font-size:11px;color:var(--muted);margin-top:10px">История 24ч · 1ч свечи · Binance</div>
 </div>
 </div>
 <script>
 const coins=[["BTC","Bitcoin","BTCUSDT"],["ETH","Ethereum","ETHUSDT"],["SOL","Solana","SOLUSDT"],["XRP","XRP","XRPUSDT"],["TON","Toncoin","TONUSDT"],["TRX","TRON","TRXUSDT"],["DOGE","Dogecoin","DOGEUSDT"],["ADA","Cardano","ADAUSDT"],["XLM","Stellar","XLMUSDT"],["SHIB","Shiba Inu","SHIBUSDT"],["HBAR","Hedera","HBARUSDT"],["VET","VeChain","VETUSDT"],["ALGO","Algorand","ALGOUSDT"],["PEPE","Pepe","PEPEUSDT"],["BONK","Bonk","BONKUSDT"],["FLOKI","Floki","FLOKIUSDT"],["GRT","The Graph","GRTUSDT"],["MANA","Decentraland","MANAUSDT"],["SAND","The Sandbox","SANDUSDT"]];
-const KEY="novex_demo_v7";
+const KEY="novex_demo_v8";
 let saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 let balance=saved.balance??4.743,holdings=saved.holdings||{},watchlist=saved.watchlist||["BTC","ETH"];
 let prices={},changes={},volumes={},highs={},lows={};
 let selected="BTC",period="15m",candleRaw=[],candleTimes=[];
 let socket=null,reconnectTimer=null,reconnectDelay=1000,chartRequest=0,sortMode="name",watchOnly=false;
 let hoverIdx=-1,hoverX=0;
-let modalRaw=[],modalTimes=[],modalHover=-1,modalHoverX=0;
+let modalRaw=[],modalTimes=[],modalHover=-1;
 const fmt=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6});
 const money=n=>"$"+fmt(n);
 const save=()=>localStorage.setItem(KEY,JSON.stringify({balance,holdings,watchlist}));
-function fmtTime(ts,period){
+function fmtTime(ts,per){
 const d=new Date(ts);
-if(period==="1y")return d.toLocaleDateString("ru-RU",{month:"short",year:"numeric"});
-if(period==="1M")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"});
-if(period==="1w")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"})+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+if(per==="1y")return d.toLocaleDateString("ru-RU",{month:"short",year:"numeric"});
+if(per==="1M")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"});
+if(per==="1w")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"})+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
 return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"})+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
 }
 function updateBalance(){document.getElementById("balance").textContent="$"+balance.toLocaleString("en-US",{minimumFractionDigits:3,maximumFractionDigits:3});}
@@ -318,10 +313,16 @@ ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=1;
 ctx.beginPath();ctx.moveTo(x,pad-6);ctx.lineTo(x,h-pad+6);ctx.stroke();
 ctx.fillStyle="#4a8cff";ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
 ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke();
-ctx.fillStyle="rgba(11,16,26,.95)";
 const label=fmtTime(modalTimes[modalHover],"1d");
 const priceText=money(cd.c);
 ctx.font="11px monospace";
 const tw=Math.max(ctx.measureText(label).width,ctx.measureText(priceText).width)+16;
 let bx=x+10;if(bx+tw>w-pad)bx=x-tw-10;
-ctx.fillRect(bx,pad,
+ctx.fillStyle="rgba(11,16,26,.95)";
+ctx.fillRect(bx,pad-8,tw,44);
+ctx.strokeStyle="#243149";ctx.strokeRect(bx,pad-8,tw,44);
+ctx.fillStyle="#6b7a92";ctx.fillText(label,bx+8,pad+8);
+ctx.fillStyle="#c9a96a";ctx.fillText(priceText,bx+8,pad+24);
+}
+}
+function setPeriod(p,b){period=p;document.querySelectorAll
