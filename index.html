@@ -322,4 +322,56 @@ const canvas=document.getElementById("chart");const ctx=canvas.getContext("2d");
 const rect=canvas.getBoundingClientRect();if(!rect.width)return;
 const ratio=window.devicePixelRatio||1;canvas.width=rect.width*ratio;canvas.height=rect.height*ratio;
 ctx.setTransform(ratio,0,0,ratio,0,0);const w=rect.width,h=rect.height;ctx.clearRect(0,0,w,h);
-if(!candleRaw.length){ctx.fillStyle="#6b7
+if(!candleRaw.length){ctx.fillStyle="#6b7a92";ctx.font="13px monospace";ctx.fillText("Ожидание исторических данных...",15,35);return;}
+const values=candleRaw.map(x=>x.c),min=Math.min(...values),max=Math.max(...values),range=max-min||1,pad=22,n=candleRaw.length;
+const cw=Math.max(2,(w-pad*2)/n*0.65);
+ctx.strokeStyle="#1a2436";
+for(let i=0;i<5;i++){const y=pad+(h-pad*2)*i/4;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+candleRaw.forEach((cd,i)=>{
+const x=pad+(w-pad*2)*i/Math.max(n-1,1);
+const yO=h-pad-(cd.o-min)/range*(h-pad*2),yC=h-pad-(cd.c-min)/range*(h-pad*2);
+const yH=h-pad-(cd.h-min)/range*(h-pad*2),yL=h-pad-(cd.l-min)/range*(h-pad*2);
+const up=cd.c>=cd.o;ctx.strokeStyle=up?"#22c55e":"#ef4444";ctx.fillStyle=up?"#22c55e":"#ef4444";
+ctx.beginPath();ctx.moveTo(x,yH);ctx.lineTo(x,yL);ctx.stroke();
+ctx.fillRect(x-cw/2,Math.min(yO,yC),cw,Math.max(1,Math.abs(yC-yO)));
+});
+ctx.fillStyle="#e8edf5";ctx.font="11px monospace";ctx.fillText(money(values[values.length-1]),pad,14);
+}
+function trade(type){
+const coin=document.getElementById("tradecoin").value.trim().toUpperCase();
+const qty=Number(document.getElementById("tradeamount").value);
+const price=prices[coin],msg=document.getElementById("message");
+if(!coins.some(c=>c[0]===coin)){msg.textContent="Такой монеты нет.";return;}
+if(!price||!Number.isFinite(qty)||qty<=0){msg.textContent="Проверь количество и дождись цены.";return;}
+const total=qty*price;if(!Number.isFinite(total)){msg.textContent="Некорректное количество.";return;}
+if(type==="buy"){if(total>balance){msg.textContent="Недостаточно виртуальных средств.";return;}balance-=total;holdings[coin]=(holdings[coin]||0)+qty;}
+else{if((holdings[coin]||0)<qty){msg.textContent="Недостаточно монет.";return;}holdings[coin]-=qty;balance+=total;}
+save();updateBalance();renderPortfolio();
+msg.textContent=(type==="buy"?"Покупка":"Продажа")+" "+qty+" "+coin+" по "+money(price);
+}
+function renderPortfolio(){
+const items=Object.entries(holdings).filter(x=>x[1]>0);let total=0;
+items.forEach(([coin,qty])=>{total+=qty*(prices[coin]||0);});
+const valEl=document.getElementById("portfolioValue"),sideEl=document.getElementById("portfolioValueSide");
+if(valEl)valEl.textContent=money(total);if(sideEl)sideEl.textContent=money(total);
+document.getElementById("portfolio").innerHTML=items.length?items.map(([coin,qty])=>`<div class="portfolio-item"><span class="name">${coin}</span><span class="val">${qty} · ${money(qty*(prices[coin]||0))}</span></div>`).join(""):"Пока нет активов.";
+}
+function exportCSV(){
+const items=Object.entries(holdings).filter(x=>x[1]>0);
+const rows=[["coin","qty","price","value"]];
+items.forEach(([coin,qty])=>{rows.push([coin,qty,prices[coin]||0,qty*(prices[coin]||0)]);});
+const csv=rows.map(r=>r.join(",")).join("\n");
+const blob=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");
+a.href=URL.createObjectURL(blob);a.download="novex_portfolio.csv";a.click();
+}
+function resetDemo(){if(!confirm("Сбросить демо-баланс и портфель?"))return;balance=4.743;holdings={};watchlist=["BTC","ETH"];save();updateBalance();renderPortfolio();renderMarket();}
+function toggleStar(e,coin){e.stopPropagation();if(watchlist.includes(coin))watchlist=watchlist.filter(x=>x!==coin);else watchlist.push(coin);save();renderMarket();}
+function toggleWatchOnly(){watchOnly=!watchOnly;document.getElementById("watchBtn").classList.toggle("active",watchOnly);renderMarket();}
+function setSort(m){sortMode=m;document.getElementById("sortSel").value=m;renderMarket();}
+updateBalance();renderMarket();renderPortfolio();connect();loadMissingPrices();setInterval(loadMissingPrices,60000);updateSelected();loadChart();
+setInterval(()=>{if(prices[selected])updateSelected();},1000);
+document.addEventListener("visibilitychange",()=>{if(document.hidden){clearTimeout(reconnectTimer);}else if(!socket||socket.readyState>1){reconnectDelay=1000;connect();}});
+window.addEventListener("resize",drawChart);
+</script>
+</body>
+</html>
