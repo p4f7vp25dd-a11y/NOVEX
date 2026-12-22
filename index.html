@@ -70,7 +70,11 @@ tbody tr:last-child td{border-bottom:0}
 .periods button{background:transparent;border:1px solid var(--border2);color:var(--muted);padding:6px 12px;border-radius:3px;font-size:11px;cursor:pointer;font-family:var(--mono)}
 .periods button:hover{color:var(--text);border-color:var(--gold)}
 .periods button.active{background:var(--gold);color:#06080d;border-color:var(--gold);font-weight:600}
-canvas{width:100%;height:280px;display:block}
+canvas{width:100%;height:280px;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.chartwrap{position:relative}
+.tooltip{position:absolute;pointer-events:none;background:rgba(11,16,26,.96);border:1px solid var(--border2);border-radius:4px;padding:8px 10px;font-family:var(--mono);font-size:11px;line-height:1.6;color:var(--text);white-space:nowrap;display:none;z-index:20;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+.tooltip .t-date{color:var(--muted)}
+.tooltip .t-price{color:var(--gold);font-weight:600;font-size:12px}
 .panel h3{font-size:15px;font-weight:500;margin-bottom:16px}
 .field{margin-bottom:14px}
 .field label{display:block;font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;font-family:var(--mono)}
@@ -145,7 +149,10 @@ footer{text-align:center;padding:32px;color:var(--muted);font-size:11px;font-fam
 <button onclick="setPeriod('1M',this)">1М</button>
 <button onclick="setPeriod('1y',this)">1Г</button>
 </div>
+<div class="chartwrap">
 <canvas id="chart"></canvas>
+<div class="tooltip" id="chartTip"></div>
+</div>
 <div class="sub mono" id="chartinfo" style="margin-top:12px;color:var(--muted);font-size:11px">Исторические данные Binance</div>
 </section>
 <div class="leaders">
@@ -178,21 +185,32 @@ footer{text-align:center;padding:32px;color:var(--muted);font-size:11px;font-fam
 <div class="modal">
 <div class="modal-head"><div><h3 id="mTitle">—</h3><div class="mono" style="font-size:11px;color:var(--muted);letter-spacing:1px" id="mSub">—</div></div><button class="close" onclick="closeModal()">✕</button></div>
 <div class="statgrid" id="mStats"></div>
+<div class="chartwrap">
 <canvas id="modalChart" style="width:100%;height:220px;display:block;margin-top:8px"></canvas>
+<div class="tooltip" id="modalTip"></div>
+</div>
 <div class="mono" style="font-size:11px;color:var(--muted);margin-top:10px">История 24ч · 1ч свечи · Binance</div>
 </div>
 </div>
 <script>
 const coins=[["BTC","Bitcoin","BTCUSDT"],["ETH","Ethereum","ETHUSDT"],["SOL","Solana","SOLUSDT"],["XRP","XRP","XRPUSDT"],["TON","Toncoin","TONUSDT"],["TRX","TRON","TRXUSDT"],["DOGE","Dogecoin","DOGEUSDT"],["ADA","Cardano","ADAUSDT"],["XLM","Stellar","XLMUSDT"],["SHIB","Shiba Inu","SHIBUSDT"],["HBAR","Hedera","HBARUSDT"],["VET","VeChain","VETUSDT"],["ALGO","Algorand","ALGOUSDT"],["PEPE","Pepe","PEPEUSDT"],["BONK","Bonk","BONKUSDT"],["FLOKI","Floki","FLOKIUSDT"],["GRT","The Graph","GRTUSDT"],["MANA","Decentraland","MANAUSDT"],["SAND","The Sandbox","SANDUSDT"]];
-const KEY="novex_demo_v5";
+const KEY="novex_demo_v6";
 let saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 let balance=saved.balance??4.743,holdings=saved.holdings||{},watchlist=saved.watchlist||["BTC","ETH"];
 let prices={},changes={},volumes={},highs={},lows={};
-let selected="BTC",period="15m",candles=[],candleRaw=[];
+let selected="BTC",period="15m",candles=[],candleRaw=[],candleTimes=[];
 let socket=null,reconnectTimer=null,reconnectDelay=1000,chartRequest=0,sortMode="name",watchOnly=false;
+let modalRaw=[],modalTimes=[];
 const fmt=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6});
 const money=n=>"$"+fmt(n);
 const save=()=>localStorage.setItem(KEY,JSON.stringify({balance,holdings,watchlist}));
+function fmtTime(ts,period){
+const d=new Date(ts);
+if(period==="1y")return d.toLocaleDateString("ru-RU",{month:"short",year:"numeric"});
+if(period==="1M")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"});
+if(period==="1w")return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"})+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+return d.toLocaleDateString("ru-RU",{day:"numeric",month:"short"})+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+}
 function updateBalance(){document.getElementById("balance").textContent="$"+balance.toLocaleString("en-US",{minimumFractionDigits:3,maximumFractionDigits:3});}
 function renderMarket(){
 const q=document.getElementById("search").value.toLowerCase();
@@ -278,100 +296,22 @@ loadModalChart(symbol);
 function closeModal(){document.getElementById("modalBg").classList.remove("on");}
 async function loadModalChart(symbol){
 const c=coins.find(x=>x[0]===symbol);
-try{const r=await fetch("https://api.binance.com/api/v3/klines?symbol="+c[2]+"&interval=1h&limit=24");const data=await r.json();drawModalChart(data.map(x=>Number(x[4])));}catch(e){}
+try{
+const r=await fetch("https://api.binance.com/api/v3/klines?symbol="+c[2]+"&interval=1h&limit=24");
+const data=await r.json();
+modalRaw=data.map(x=>({o:Number(x[1]),h:Number(x[2]),l:Number(x[3]),c:Number(x[4])}));
+modalTimes=data.map(x=>Number(x[0]));
+drawModalChart();
+}catch(e){}
 }
-function drawModalChart(values){
-const canvas=document.getElementById("modalChart");if(!canvas||!values.length)return;
+function drawModalChart(){
+const canvas=document.getElementById("modalChart");if(!canvas||!modalRaw.length)return;
 const ctx=canvas.getContext("2d");const rect=canvas.getBoundingClientRect();if(!rect.width)return;
 const ratio=window.devicePixelRatio||1;canvas.width=rect.width*ratio;canvas.height=rect.height*ratio;
 ctx.setTransform(ratio,0,0,ratio,0,0);const w=rect.width,h=rect.height;ctx.clearRect(0,0,w,h);
-const min=Math.min(...values),max=Math.max(...values),range=max-min||1,pad=18;
+const values=modalRaw.map(x=>x.c),min=Math.min(...values),max=Math.max(...values),range=max-min||1,pad=18;
 ctx.beginPath();
 values.forEach((v,i)=>{const x=pad+(w-pad*2)*i/Math.max(values.length-1,1);const y=h-pad-(v-min)/range*(h-pad*2);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});
 ctx.strokeStyle=values[values.length-1]>=values[0]?"#22c55e":"#ef4444";ctx.lineWidth=2;ctx.stroke();
 }
-function setPeriod(p,b){period=p;document.querySelectorAll(".periods button").forEach(x=>x.classList.remove("active"));b.classList.add("active");loadChart();}
-async function loadChart(){
-const request=++chartRequest;const c=coins.find(x=>x[0]===selected);
-let interval,limit;
-if(period==="15m"){interval="1m";limit=15}
-if(period==="1d"){interval="1h";limit=24}
-if(period==="1w"){interval="4h";limit=42}
-if(period==="1M"){interval="1d";limit=30}
-if(period==="1y"){interval="1w";limit=52}
-document.getElementById("chartstatus").textContent="Загрузка...";
-try{
-const url="https://api.binance.com/api/v3/klines?symbol="+c[2]+"&interval="+interval+"&limit="+limit;
-const res=await fetch(url);if(!res.ok)throw Error();
-const data=await res.json();if(request!==chartRequest)return;
-candleRaw=data.map(x=>({o:Number(x[1]),h:Number(x[2]),l:Number(x[3]),c:Number(x[4])}));
-candles=candleRaw.map(x=>x.c);
-document.getElementById("chartstatus").textContent="История загружена";
-document.getElementById("chartinfo").textContent="Период: "+period+" · "+candles.length+" свечей · Binance";
-drawChart();
-}catch(e){
-if(request!==chartRequest)return;
-candles=[];candleRaw=[];
-document.getElementById("chartstatus").textContent="Ошибка загрузки";
-document.getElementById("chartinfo").textContent="Не удалось загрузить историю.";
-drawChart();
-}
-}
-function drawChart(){
-const canvas=document.getElementById("chart");const ctx=canvas.getContext("2d");
-const rect=canvas.getBoundingClientRect();if(!rect.width)return;
-const ratio=window.devicePixelRatio||1;canvas.width=rect.width*ratio;canvas.height=rect.height*ratio;
-ctx.setTransform(ratio,0,0,ratio,0,0);const w=rect.width,h=rect.height;ctx.clearRect(0,0,w,h);
-if(!candleRaw.length){ctx.fillStyle="#6b7a92";ctx.font="13px monospace";ctx.fillText("Ожидание исторических данных...",15,35);return;}
-const values=candleRaw.map(x=>x.c),min=Math.min(...values),max=Math.max(...values),range=max-min||1,pad=22,n=candleRaw.length;
-const cw=Math.max(2,(w-pad*2)/n*0.65);
-ctx.strokeStyle="#1a2436";
-for(let i=0;i<5;i++){const y=pad+(h-pad*2)*i/4;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
-candleRaw.forEach((cd,i)=>{
-const x=pad+(w-pad*2)*i/Math.max(n-1,1);
-const yO=h-pad-(cd.o-min)/range*(h-pad*2),yC=h-pad-(cd.c-min)/range*(h-pad*2);
-const yH=h-pad-(cd.h-min)/range*(h-pad*2),yL=h-pad-(cd.l-min)/range*(h-pad*2);
-const up=cd.c>=cd.o;ctx.strokeStyle=up?"#22c55e":"#ef4444";ctx.fillStyle=up?"#22c55e":"#ef4444";
-ctx.beginPath();ctx.moveTo(x,yH);ctx.lineTo(x,yL);ctx.stroke();
-ctx.fillRect(x-cw/2,Math.min(yO,yC),cw,Math.max(1,Math.abs(yC-yO)));
-});
-ctx.fillStyle="#e8edf5";ctx.font="11px monospace";ctx.fillText(money(values[values.length-1]),pad,14);
-}
-function trade(type){
-const coin=document.getElementById("tradecoin").value.trim().toUpperCase();
-const qty=Number(document.getElementById("tradeamount").value);
-const price=prices[coin],msg=document.getElementById("message");
-if(!coins.some(c=>c[0]===coin)){msg.textContent="Такой монеты нет.";return;}
-if(!price||!Number.isFinite(qty)||qty<=0){msg.textContent="Проверь количество и дождись цены.";return;}
-const total=qty*price;if(!Number.isFinite(total)){msg.textContent="Некорректное количество.";return;}
-if(type==="buy"){if(total>balance){msg.textContent="Недостаточно виртуальных средств.";return;}balance-=total;holdings[coin]=(holdings[coin]||0)+qty;}
-else{if((holdings[coin]||0)<qty){msg.textContent="Недостаточно монет.";return;}holdings[coin]-=qty;balance+=total;}
-save();updateBalance();renderPortfolio();
-msg.textContent=(type==="buy"?"Покупка":"Продажа")+" "+qty+" "+coin+" по "+money(price);
-}
-function renderPortfolio(){
-const items=Object.entries(holdings).filter(x=>x[1]>0);let total=0;
-items.forEach(([coin,qty])=>{total+=qty*(prices[coin]||0);});
-const valEl=document.getElementById("portfolioValue"),sideEl=document.getElementById("portfolioValueSide");
-if(valEl)valEl.textContent=money(total);if(sideEl)sideEl.textContent=money(total);
-document.getElementById("portfolio").innerHTML=items.length?items.map(([coin,qty])=>`<div class="portfolio-item"><span class="name">${coin}</span><span class="val">${qty} · ${money(qty*(prices[coin]||0))}</span></div>`).join(""):"Пока нет активов.";
-}
-function exportCSV(){
-const items=Object.entries(holdings).filter(x=>x[1]>0);
-const rows=[["coin","qty","price","value"]];
-items.forEach(([coin,qty])=>{rows.push([coin,qty,prices[coin]||0,qty*(prices[coin]||0)]);});
-const csv=rows.map(r=>r.join(",")).join("\n");
-const blob=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");
-a.href=URL.createObjectURL(blob);a.download="novex_portfolio.csv";a.click();
-}
-function resetDemo(){if(!confirm("Сбросить демо-баланс и портфель?"))return;balance=4.743;holdings={};watchlist=["BTC","ETH"];save();updateBalance();renderPortfolio();renderMarket();}
-function toggleStar(e,coin){e.stopPropagation();if(watchlist.includes(coin))watchlist=watchlist.filter(x=>x!==coin);else watchlist.push(coin);save();renderMarket();}
-function toggleWatchOnly(){watchOnly=!watchOnly;document.getElementById("watchBtn").classList.toggle("active",watchOnly);renderMarket();}
-function setSort(m){sortMode=m;document.getElementById("sortSel").value=m;renderMarket();}
-updateBalance();renderMarket();renderPortfolio();connect();loadMissingPrices();setInterval(loadMissingPrices,60000);updateSelected();loadChart();
-setInterval(()=>{if(prices[selected])updateSelected();},1000);
-document.addEventListener("visibilitychange",()=>{if(document.hidden){clearTimeout(reconnectTimer);}else if(!socket||socket.readyState>1){reconnectDelay=1000;connect();}});
-window.addEventListener("resize",drawChart);
-</script>
-</body>
-</html>
+function setPeriod(p,b){period=p;
