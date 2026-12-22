@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -186,6 +185,7 @@ let period="15m";
 let candles=[];
 let socket=null;
 let reconnectTimer=null;
+let reconnectDelay=1000;
 let chartRequest=0;
 
 function money(n){
@@ -212,17 +212,23 @@ return `<tr onclick="selectCoin('${c[0]}')">
 </tr>`;
 }).join("")||'<tr><td colspan="3">Ничего не найдено</td></tr>';
 }
+
+function setConn(text,cls){
+const el=document.getElementById("connection");
+el.textContent=text;
+el.className="big "+(cls||"");
+}
+
 function connect(){
 clearTimeout(reconnectTimer);
-if(socket)socket.onclose=null;
-if(socket)socket.close();
+if(socket){socket.onclose=null;socket.onerror=null;socket.close();}
 
 const streams=coins.map(c=>c[2].toLowerCase()+"@ticker").join("/");
 socket=new WebSocket("wss://stream.binance.com:9443/stream?streams="+streams);
 
 socket.onopen=()=>{
-document.getElementById("connection").textContent="LIVE";
-document.getElementById("connection").className="big green";
+reconnectDelay=1000;
+setConn("LIVE","green");
 };
 
 socket.onmessage=e=>{
@@ -247,15 +253,32 @@ renderPortfolio();
 };
 
 socket.onerror=()=>{
-document.getElementById("connection").textContent="Нет связи";
-document.getElementById("connection").className="big red";
+setConn("Нет связи","red");
 };
 
 socket.onclose=()=>{
-document.getElementById("connection").textContent="Переподключение";
-document.getElementById("connection").className="big";
-reconnectTimer=setTimeout(connect,5000);
+setConn("Переподключение","");
+reconnectTimer=setTimeout(connect,reconnectDelay);
+reconnectDelay=Math.min(reconnectDelay*2,30000);
 };
+}
+
+async function loadMissingPrices(){
+const missing=coins.filter(c=>prices[c[0]]==null);
+for(const c of missing){
+try{
+const r=await fetch("https://api.binance.com/api/v3/ticker/24hr?symbol="+c[2]);
+if(!r.ok)continue;
+const d=await r.json();
+if(d.lastPrice){
+prices[c[0]]=Number(d.lastPrice);
+if(d.priceChangePercent!=null)changes[c[0]]=Number(d.priceChangePercent);
+}
+}catch(e){}
+}
+renderMarket();
+if(prices[selected]){updateSelected();drawChart();}
+renderPortfolio();
 }
 
 function updateSelected(){
@@ -431,12 +454,19 @@ updateBalance();
 renderMarket();
 renderPortfolio();
 connect();
+loadMissingPrices();
+setInterval(loadMissingPrices,60000);
 updateSelected();
 loadChart();
 
 setInterval(()=>{
 if(prices[selected])updateSelected();
 },1000);
+
+document.addEventListener("visibilitychange",()=>{
+if(document.hidden){clearTimeout(reconnectTimer);}
+else if(!socket||socket.readyState>1){reconnectDelay=1000;connect();}
+});
 
 window.addEventListener("resize",drawChart);
 </script>
