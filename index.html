@@ -184,13 +184,13 @@ footer{text-align:center;padding:32px;color:var(--muted);font-size:11px;font-fam
 </div>
 <script>
 const coins=[["BTC","Bitcoin","BTCUSDT"],["ETH","Ethereum","ETHUSDT"],["SOL","Solana","SOLUSDT"],["XRP","XRP","XRPUSDT"],["TON","Toncoin","TONUSDT"],["TRX","TRON","TRXUSDT"],["DOGE","Dogecoin","DOGEUSDT"],["ADA","Cardano","ADAUSDT"],["XLM","Stellar","XLMUSDT"],["SHIB","Shiba Inu","SHIBUSDT"],["HBAR","Hedera","HBARUSDT"],["VET","VeChain","VETUSDT"],["ALGO","Algorand","ALGOUSDT"],["PEPE","Pepe","PEPEUSDT"],["BONK","Bonk","BONKUSDT"],["FLOKI","Floki","FLOKIUSDT"],["GRT","The Graph","GRTUSDT"],["MANA","Decentraland","MANAUSDT"],["SAND","The Sandbox","SANDUSDT"]];
-const KEY="novex_demo_v8";
+const KEY="novex_demo_v10";
 let saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 let balance=saved.balance??4.743,holdings=saved.holdings||{},watchlist=saved.watchlist||["BTC","ETH"];
 let prices={},changes={},volumes={},highs={},lows={};
 let selected="BTC",period="15m",candleRaw=[],candleTimes=[];
 let socket=null,reconnectTimer=null,reconnectDelay=1000,chartRequest=0,sortMode="name",watchOnly=false;
-let hoverIdx=-1,hoverX=0;
+let hoverIdx=-1;
 let modalRaw=[],modalTimes=[],modalHover=-1;
 const fmt=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6});
 const money=n=>"$"+fmt(n);
@@ -223,8 +223,7 @@ return `<tr onclick="openStats('${c[0]}')">
 document.getElementById("coinCount").textContent=coins.length;
 document.getElementById("marketMeta").textContent=rows.length+" активов";
 renderLeaders();
-}
-function renderLeaders(){
+}function renderLeaders(){
 const active=coins.filter(c=>changes[c[0]]!=null);
 const sorted=[...active].sort((a,b)=>changes[b[0]]-changes[a[0]]);
 const top=sorted.slice(0,3),bottom=sorted.slice(-3).reverse();
@@ -318,11 +317,144 @@ const priceText=money(cd.c);
 ctx.font="11px monospace";
 const tw=Math.max(ctx.measureText(label).width,ctx.measureText(priceText).width)+16;
 let bx=x+10;if(bx+tw>w-pad)bx=x-tw-10;
-ctx.fillStyle="rgba(11,16,26,.95)";
-ctx.fillRect(bx,pad-8,tw,44);
+ctx.fillStyle="rgba(11,16,26,.95)";ctx.fillRect(bx,pad-8,tw,44);
 ctx.strokeStyle="#243149";ctx.strokeRect(bx,pad-8,tw,44);
 ctx.fillStyle="#6b7a92";ctx.fillText(label,bx+8,pad+8);
 ctx.fillStyle="#c9a96a";ctx.fillText(priceText,bx+8,pad+24);
 }
 }
-function setPeriod(p,b){period=p;document.querySelectorAll
+function setPeriod(p,b){period=p;document.querySelectorAll(".periods button").forEach(x=>x.classList.remove("active"));b.classList.add("active");loadChart();}
+async function loadChart(){
+const request=++chartRequest;const c=coins.find(x=>x[0]===selected);
+let interval,limit;
+if(period==="15m"){interval="1m";limit=15}
+if(period==="1d"){interval="1h";limit=24}
+if(period==="1w"){interval="4h";limit=42}
+if(period==="1M"){interval="1d";limit=30}
+if(period==="1y"){interval="1w";limit=52}
+document.getElementById("chartstatus").textContent="Загрузка...";
+try{
+const url="https://api.binance.com/api/v3/klines?symbol="+c[2]+"&interval="+interval+"&limit="+limit;
+const res=await fetch(url);if(!res.ok)throw Error();
+const data=await res.json();if(request!==chartRequest)return;
+candleRaw=data.map(x=>({o:Number(x[1]),h:Number(x[2]),l:Number(x[3]),c:Number(x[4])}));
+candleTimes=data.map(x=>Number(x[0]));
+document.getElementById("chartstatus").textContent="История загружена";
+document.getElementById("chartinfo").textContent="Период: "+period+" · "+candleRaw.length+" свечей · Binance";
+drawChart();
+}catch(e){
+if(request!==chartRequest)return;
+candleRaw=[];candleTimes=[];
+document.getElementById("chartstatus").textContent="Ошибка загрузки";
+document.getElementById("chartinfo").textContent="Не удалось загрузить историю.";
+drawChart();
+}
+}
+function drawChart(){
+const canvas=document.getElementById("chart");const ctx=canvas.getContext("2d");
+const rect=canvas.getBoundingClientRect();if(!rect.width)return;
+const ratio=window.devicePixelRatio||1;canvas.width=rect.width*ratio;canvas.height=rect.height*ratio;
+ctx.setTransform(ratio,0,0,ratio,0,0);const w=rect.width,h=rect.height;ctx.clearRect(0,0,w,h);
+if(!candleRaw.length){ctx.fillStyle="#6b7a92";ctx.font="13px monospace";ctx.fillText("Ожидание исторических данных...",15,35);return;}
+const values=candleRaw.map(x=>x.c),min=Math.min(...values),max=Math.max(...values),range=max-min||1,pad=22,n=candleRaw.length;
+const cw=Math.max(2,(w-pad*2)/n*0.65);
+ctx.strokeStyle="#1a2436";
+for(let i=0;i<5;i++){const y=pad+(h-pad*2)*i/4;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+candleRaw.forEach((cd,i)=>{
+const x=pad+(w-pad*2)*i/Math.max(n-1,1);
+const yO=h-pad-(cd.o-min)/range*(h-pad*2),yC=h-pad-(cd.c-min)/range*(h-pad*2);
+const yH=h-pad-(cd.h-min)/range*(h-pad*2),yL=h-pad-(cd.l-min)/range*(h-pad*2);
+const up=cd.c>=cd.o;ctx.strokeStyle=up?"#22c55e":"#ef4444";ctx.fillStyle=up?"#22c55e":"#ef4444";
+ctx.beginPath();ctx.moveTo(x,yH);ctx.lineTo(x,yL);ctx.stroke();
+ctx.fillRect(x-cw/2,Math.min(yO,yC),cw,Math.max(1,Math.abs(yC-yO)));
+});
+ctx.fillStyle="#e8edf5";ctx.font="11px monospace";ctx.fillText(money(values[values.length-1]),pad,14);
+if(hoverIdx>=0&&hoverIdx<candleRaw.length){
+const cd=candleRaw[hoverIdx];
+const x=pad+(w-pad*2)*hoverIdx/Math.max(n-1,1);
+const y=h-pad-(cd.c-min)/range*(h-pad*2);
+ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(x,pad-6);ctx.lineTo(x,h-pad+6);ctx.stroke();
+ctx.fillStyle="#4a8cff";ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
+ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke();
+const label=fmtTime(candleTimes[hoverIdx],period);
+const priceText=money(cd.c);
+ctx.font="11px monospace";
+const tw=Math.max(ctx.measureText(label).width,ctx.measureText(priceText).width)+16;
+let bx=x+10;if(bx+tw>w-pad)bx=x-tw-10;
+ctx.fillStyle="rgba(11,16,26,.95)";ctx.fillRect(bx,pad-8,tw,44);
+ctx.strokeStyle="#243149";ctx.strokeRect(bx,pad-8,tw,44);
+ctx.fillStyle="#6b7a92";ctx.fillText(label,bx+8,pad+8);
+ctx.fillStyle="#c9a96a";ctx.fillText(priceText,bx+8,pad+24);
+}
+}
+function trade(type){
+const coin=document.getElementById("tradecoin").value.trim().toUpperCase();
+const qty=Number(document.getElementById("tradeamount").value);
+const price=prices[coin],msg=document.getElementById("message");
+if(!coins.some(c=>c[0]===coin)){msg.textContent="Такой монеты нет.";return;}
+if(!price||!Number.isFinite(qty)||qty<=0){msg.textContent="Проверь количество и дождись цены.";return;}
+const total=qty*price;if(!Number.isFinite(total)){msg.textContent="Некорректное количество.";return;}
+if(type==="buy"){if(total>balance){msg.textContent="Недостаточно виртуальных средств.";return;}balance-=total;holdings[coin]=(holdings[coin]||0)+qty;}
+else{if((holdings[coin]||0)<qty){msg.textContent="Недостаточно монет.";return;}holdings[coin]-=qty;balance+=total;}
+save();updateBalance();renderPortfolio();
+msg.textContent=(type==="buy"?"Покупка":"Продажа")+" "+qty+" "+coin+" по "+money(price);
+}
+function renderPortfolio(){
+const items=Object.entries(holdings).filter(x=>x[1]>0);let total=0;
+items.forEach(([coin,qty])=>{total+=qty*(prices[coin]||0);});
+const valEl=document.getElementById("portfolioValue"),sideEl=document.getElementById("portfolioValueSide");
+if(valEl)valEl.textContent=money(total);if(sideEl)sideEl.textContent=money(total);
+document.getElementById("portfolio").innerHTML=items.length?items.map(([coin,qty])=>`<div class="portfolio-item"><span class="name">${coin}</span><span class="val">${qty} · ${money(qty*(prices[coin]||0))}</span></div>`).join(""):"Пока нет активов.";
+}
+function exportCSV(){
+const items=Object.entries(holdings).filter(x=>x[1]>0);
+const rows=[["coin","qty","price","value"]];
+items.forEach(([coin,qty])=>{rows.push([coin,qty,prices[coin]||0,qty*(prices[coin]||0)]);});
+const csv=rows.map(r=>r.join(",")).join("\n");
+const blob=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");
+a.href=URL.createObjectURL(blob);a.download="novex_portfolio.csv";a.click();
+}
+function resetDemo(){if(!confirm("Сбросить демо-баланс и портфель?"))return;balance=4.743;holdings={};watchlist=["BTC","ETH"];save();updateBalance();renderPortfolio();renderMarket();}
+function toggleStar(e,coin){e.stopPropagation();if(watchlist.includes(coin))watchlist=watchlist.filter(x=>x!==coin);else watchlist.push(coin);save();renderMarket();}
+function toggleWatchOnly(){watchOnly=!watchOnly;document.getElementById("watchBtn").classList.toggle("active",watchOnly);renderMarket();}
+function setSort(m){sortMode=m;document.getElementById("sortSel").value=m;renderMarket();}
+const chartCanvas=document.getElementById("chart");
+function chartPointer(e){
+const rect=chartCanvas.getBoundingClientRect();
+const x=(e.touches?e.touches[0].clientX:e.clientX)-rect.left;
+const w=rect.width,pad=22;
+if(!candleRaw.length)return;
+let i=Math.round((x-pad)/(w-pad*2)*(candleRaw.length-1));
+i=Math.max(0,Math.min(candleRaw.length-1,i));
+hoverIdx=i;
+drawChart();
+}
+chartCanvas.addEventListener("mousemove",chartPointer);
+chartCanvas.addEventListener("touchstart",e=>{e.preventDefault();chartPointer(e);},{passive:false});
+chartCanvas.addEventListener("touchmove",e=>{e.preventDefault();chartPointer(e);},{passive:false});
+chartCanvas.addEventListener("mouseleave",()=>{hoverIdx=-1;drawChart();});
+chartCanvas.addEventListener("touchend",()=>{setTimeout(()=>{hoverIdx=-1;drawChart();},1500);});
+const modalCanvas=document.getElementById("modalChart");
+function modalPointer(e){
+const rect=modalCanvas.getBoundingClientRect();
+const x=(e.touches?e.touches[0].clientX:e.clientX)-rect.left;
+const w=rect.width,pad=18;
+if(!modalRaw.length)return;
+let i=Math.round((x-pad)/(w-pad*2)*(modalRaw.length-1));
+i=Math.max(0,Math.min(modalRaw.length-1,i));
+modalHover=i;
+drawModalChart();
+}
+modalCanvas.addEventListener("mousemove",modalPointer);
+modalCanvas.addEventListener("touchstart",e=>{e.preventDefault();modalPointer(e);},{passive:false});
+modalCanvas.addEventListener("touchmove",e=>{e.preventDefault();modalPointer(e);},{passive:false});
+modalCanvas.addEventListener("mouseleave",()=>{modalHover=-1;drawModalChart();});
+modalCanvas.addEventListener("touchend",()=>{setTimeout(()=>{modalHover=-1;drawModalChart();},1500);});
+updateBalance();renderMarket();renderPortfolio();connect();loadMissingPrices();setInterval(loadMissingPrices,60000);updateSelected();loadChart();
+setInterval(()=>{if(prices[selected])updateSelected();},1000);
+document.addEventListener("visibilitychange",()=>{if(document.hidden){clearTimeout(reconnectTimer);}else if(!socket||socket.readyState>1){reconnectDelay=1000;connect();}});
+window.addEventListener("resize",drawChart);
+</script>
+</body>
+</html>
